@@ -42,14 +42,14 @@ jobs:
           flutter-version: ${{ env.FLUTTER }}
           cache: true
       - name: Make a sample app
-        run: flutter create --org dev.example --platforms android "$RUNNER_TEMP/sample"
+        run: flutter create --org dev.example --platforms android sample
 
       - name: Build without a key
         id: debug
         uses: ./build
         with:
           flutter-version: ${{ env.FLUTTER }}
-          working-directory: ${{ runner.temp }}/sample
+          working-directory: sample
           build-number: 41
           build-name: 2.3.0
       - name: It is a debug build, with the asked version
@@ -79,7 +79,7 @@ jobs:
         uses: ./build
         with:
           flutter-version: ${{ env.FLUTTER }}
-          working-directory: ${{ runner.temp }}/sample
+          working-directory: sample
           keystore-base64: ${{ steps.key.outputs.base64 }}
           keystore-password: test-pass-123
           expected-certificate-sha256: ${{ steps.key.outputs.sha256 }}
@@ -100,7 +100,7 @@ jobs:
         uses: ./build
         with:
           flutter-version: ${{ env.FLUTTER }}
-          working-directory: ${{ runner.temp }}/sample
+          working-directory: sample
           require-release-key: true
       - name: It stopped
         env:
