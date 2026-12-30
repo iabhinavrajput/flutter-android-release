@@ -31,7 +31,7 @@ inputs:
     description: Password of the key, only when it differs from the keystore's (possible in JKS keystores)
     default: ''
   expected-certificate-sha256:
-    description: SHA-256 of your release certificate (colons and case do not matter). When set, an APK signed by any other key fails. Not secret.
+    description: SHA-256 of your release certificate (colons and case do not matter). When set, a release build signed by any other key fails; builds without a key are not checked against it. Not secret.
     default: ''
   require-release-key:
     description: true fails the build when no keystore is given. Set it on the branch you release from.

@@ -118,7 +118,7 @@ The examples use tags to stay short. In your own workflows, pin each action to a
 | `keystore-password` | empty | Password of the keystore |
 | `key-alias` | empty | Needed only when the keystore holds more than one key |
 | `key-password` | empty | Only when the key has its own password (possible in JKS) |
-| `expected-certificate-sha256` | empty | Your certificate's SHA-256. Any other signer fails. Not secret |
+| `expected-certificate-sha256` | empty | Your certificate's SHA-256. A release build signed by any other key fails. Not secret |
 | `require-release-key` | `false` | `true` fails when no key is given. Set it where you release from |
 | `build-args` | empty | More for `flutter build apk`, like `--dart-define=API=...` |
 

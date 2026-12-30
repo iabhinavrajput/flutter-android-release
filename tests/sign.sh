@@ -78,7 +78,9 @@ check "$WORK/debug.apk" "$NAME" "$CODE" true > /dev/null && fail "the debug key 
 grep -q "debug key" "$WORK/err" || fail "the error does not name the debug key"
 out=$(check "$WORK/debug.apk" "$NAME" "$CODE" false) || fail "a debug build for trying was refused"
 grep -qx "debug-signed=true" <<< "$out" || fail "a debug build is not marked as one"
-ok "refuses the debug key when a release key was given, and marks debug builds"
+EXPECTED_SHA256=$SHA check "$WORK/debug.apk" "$NAME" "$CODE" false > /dev/null ||
+  fail "a debug build without a key was held to the release certificate"
+ok "refuses the debug key when a release key was given, marks debug builds, and does not hold them to the release certificate"
 
 head -c 1000 "$ORIG" > "$WORK/broken.apk"
 check "$WORK/broken.apk" "$NAME" "$CODE" false > /dev/null && fail "a broken APK passed"
