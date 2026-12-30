@@ -6,16 +6,39 @@ GitHub Actions that take a Flutter app to its Android testers: build a release A
 
 | Action | What it does |
 |---|---|
-| `iabhinavrajput/flutter-android-release/build@v1` | Builds, signs and checks the APK |
-| `iabhinavrajput/flutter-android-release/distribute@v1` | Uploads it to Firebase and gives it to tester groups |
+| `iabhinavrajput/flutter-android-release/build` | Builds, signs and checks the APK |
+| `iabhinavrajput/flutter-android-release/distribute` | Uploads it to Firebase and gives it to tester groups |
 
 They are two actions on purpose: run them in **two jobs**, so the packages that take part in your build never get near the Google token that can send apps to your testers.
 
-**Status: work in progress, not released yet.** `@v1` does not exist until the first release.
+Used by [flutter-mobile-cicd](https://github.com/iabhinavrajput/flutter-mobile-cicd), where every merge to `main` is built, signed with its release key and sent to the testers.
 
-## Use it
+## Set up from scratch
+
+You need a Flutter app in a GitHub repository. Steps 1 and 2 give you signed APKs; steps 3 to 5 also send them to testers.
+
+**1. A release key.** Make it once and keep a copy somewhere safe: Android accepts an update only from the same key.
+
+```bash
+keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias release \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=My App"
+```
+
+In the repository, **Settings → Secrets and variables → Actions**, add two secrets: `ANDROID_KEYSTORE_BASE64` with the output of `base64 -i release.jks`, and `ANDROID_KEYSTORE_PASSWORD`. Then delete the base64 text from your clipboard and terminal.
+
+Optional but better: under **Variables** add `ANDROID_CERT_SHA256` with the line `SHA256:` from `keytool -list -v -keystore release.jks`. It is not secret, and with it only your own key can pass.
+
+**2. A workflow.** `.github/workflows/android.yml`:
 
 ```yaml
+name: android
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -23,6 +46,8 @@ jobs:
       signed: ${{ steps.build.outputs.release-signed }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - id: build
         uses: iabhinavrajput/flutter-android-release/build@v1
         with:
@@ -36,7 +61,22 @@ jobs:
         with:
           name: apk
           path: ${{ steps.build.outputs.apk }}
+```
 
+**3. Firebase.** In the [Firebase console](https://console.firebase.google.com), add an Android app to your project (or use the one you have), open **App Distribution**, and make a tester group, for example `testers`. The app id (`1:<number>:android:<hex>`) is in the app's settings and in `google-services.json`; it is not secret.
+
+**4. Let GitHub send without a key.** Open [Google Cloud Shell](https://shell.cloud.google.com) in the same project and run:
+
+```bash
+git clone https://github.com/iabhinavrajput/flutter-android-release.git
+flutter-android-release/scripts/setup-firebase-distribution.sh <project id> <owner>/<repository>
+```
+
+It allows only `main` of that one repository (add a third argument for another branch), only for App Distribution, and prints the two values for the next step. Running it again changes nothing.
+
+**5. A job that sends.** Add it to the workflow from step 2:
+
+```yaml
   testers:
     needs: android
     if: github.ref == 'refs/heads/main' && needs.android.outputs.signed == 'true'
@@ -50,9 +90,9 @@ jobs:
           name: apk
       - id: google
         uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
-          service_account: <account>@<project>.iam.gserviceaccount.com
+        with: # the two values the setup script printed
+          workload_identity_provider: projects/<number>/locations/global/workloadIdentityPools/github/providers/repo-<id>
+          service_account: github-app-distribution@<project>.iam.gserviceaccount.com
           token_format: access_token
           access_token_lifetime: 600s
       - uses: iabhinavrajput/flutter-android-release/distribute@v1
@@ -64,7 +104,7 @@ jobs:
           release-notes: ${{ github.event.head_commit.message }}
 ```
 
-Pin the actions to a commit in your own workflows; the tags above keep the example short.
+The examples use tags to stay short. In your own workflows, pin each action to a commit, as a tag can be moved to other code.
 
 ## build
 
@@ -74,10 +114,11 @@ Pin the actions to a commit in your own workflows; the tags above keep the examp
 | `working-directory` | `.` | Folder with `pubspec.yaml` |
 | `build-number` | run number | Android `versionCode`; Android refuses an update without a higher one |
 | `build-name` | from `pubspec.yaml` | Version name, like `1.4.0` |
-| `keystore-base64` | empty | Release keystore, base64. Empty means a debug build for trying |
-| `keystore-password` | empty | Password of the keystore and its key |
+| `keystore-base64` | empty | Release keystore (PKCS12 or JKS), base64. Empty means a debug build for trying |
+| `keystore-password` | empty | Password of the keystore |
 | `key-alias` | empty | Needed only when the keystore holds more than one key |
-| `expected-certificate-sha256` | empty | Your certificate's SHA-256. Any other signer fails. Not secret |
+| `key-password` | empty | Only when the key has its own password (possible in JKS) |
+| `expected-certificate-sha256` | empty | Your certificate's SHA-256. A release build signed by any other key fails. Not secret |
 | `require-release-key` | `false` | `true` fails when no key is given. Set it where you release from |
 | `build-args` | empty | More for `flutter build apk`, like `--dart-define=API=...` |
 
@@ -103,9 +144,11 @@ Outputs: `release` (Firebase's name of it) and `console-url`.
 | The finished APK is opened and checked | Version, build number and signer are read from the file. A wrong setting cannot slip through as "it built" |
 | `expected-certificate-sha256` | "Not the debug key" is a weak check. With this, only your own key passes |
 | Android's debug key is refused when a release key was given | The debug key is public: anybody could sign an "update" with it |
+| A missing password fails at once | `apksigner` would otherwise wait for someone to type it, and the job would hang until its timeout |
 | The key file is deleted at the end, also when a step fails | Nothing of it stays on the runner |
 | Inputs reach the scripts only as environment variables | A version, branch name or note cannot run commands ([script injection](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#understanding-the-risk-of-script-injections)) |
 | No Google key, only a token for ten minutes | GitHub proves which repository and branch a run belongs to; Google gives a short pass for exactly that |
+| The pass is bound to the repository's number, not its name | A new repository with an old name, or a fork, gets another number and no pass |
 | Two actions, meant for two jobs | The upload job never runs the packages of your build |
 | Firebase's own error is shown | "Permission denied" says what to fix; a bare exit code does not |
 | Actions used inside are locked to a commit | A tag can be moved to other code |
@@ -115,20 +158,18 @@ Outputs: `release` (Firebase's name of it) and `console-url`.
 Every pull request runs [`test.yml`](.github/workflows/test.yml):
 
 - Makes a new Flutter app and builds it with the action **three times**: without a key (debug build, asked version), with a throwaway release key and its expected certificate, and without a key but with `require-release-key` (must fail).
-- `tests/sign.sh`: 8 checks, including a wrong password, another certificate, the debug key, a broken APK, and that the 16 KB page alignment Google Play needs survives signing.
-- `tests/distribute.sh`: 6 checks against a stand-in for Firebase, so no account or network is needed. It looks at what was sent: the whole APK, the notes, the cleaned-up groups, and that a refused token or a wrong app id fails.
-- ShellCheck on every script.
+- `tests/sign.sh`, 9 checks: a wrong or missing password, a key with its own password, another certificate, the debug key, a broken APK, and that the 16 KB page alignment Google Play needs survives signing.
+- `tests/distribute.sh`, 6 checks against a stand-in for Firebase, so no account or network is needed. It looks at what was sent: the whole APK, the notes, the cleaned-up groups, and that a refused token or a wrong app id fails.
+- `tests/setup.sh`, 5 checks against a stand-in for `gcloud`: the pass is limited to one repository and branch, only App Distribution is granted, and a second run makes nothing new.
+- Every YAML file is read, [actionlint](https://github.com/rhysd/actionlint) checks the workflows, and ShellCheck every script.
 
 Run the scripts' tests on your computer:
 
 ```bash
 tests/distribute.sh
+tests/setup.sh
 tests/sign.sh path/to/app-release.apk   # needs ANDROID_HOME and Java
 ```
-
-## Origin
-
-This is the pipeline of [flutter-mobile-cicd](https://github.com/iabhinavrajput/flutter-mobile-cicd), made reusable.
 
 ## License
 

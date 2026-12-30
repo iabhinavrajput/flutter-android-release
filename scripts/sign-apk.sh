@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Signs a finished APK with your release key, whatever the app's Gradle files say.
-#   KEYSTORE_PASSWORD=... scripts/sign-apk.sh <apk> <keystore file> [key alias]
-# The APK is replaced by the signed one. The password is read from the environment,
-# never from the command line, so it does not show up in the list of processes.
+#   KEYSTORE_PASSWORD=... [KEY_PASSWORD=...] scripts/sign-apk.sh <apk> <keystore file> [key alias]
+# KEY_PASSWORD is needed only when the key has another password than the keystore (JKS).
+# The APK is replaced by the signed one. Passwords are read from the environment,
+# never from the command line, so they do not show up in the list of processes.
 set -euo pipefail
 APK=$1
 KEYSTORE=$2
@@ -19,10 +20,12 @@ trap 'rm -rf "$WORK"' EXIT
 
 args=(sign --ks "$KEYSTORE" --ks-pass env:KEYSTORE_PASSWORD --out "$WORK/signed.apk")
 [[ -z $ALIAS ]] || args+=(--ks-key-alias "$ALIAS")
+[[ -z ${KEY_PASSWORD:-} ]] || args+=(--key-pass env:KEY_PASSWORD)
 # apksigner replaces any signature the build put on, such as Android's debug key, and keeps
 # the alignment the build made (native libraries on 16 KB pages, which Google Play requires).
 # Aligning again after this would break the signature.
-"$TOOLS/apksigner" "${args[@]}" --alignment-preserved "$APK"
+# Nothing to read from: a missing password fails at once instead of waiting for someone to type it.
+"$TOOLS/apksigner" "${args[@]}" --alignment-preserved "$APK" < /dev/null
 
 mv "$WORK/signed.apk" "$APK"
 echo "Signed $APK"

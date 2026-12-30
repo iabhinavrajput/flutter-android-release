@@ -25,9 +25,10 @@ SIGNER=$(sed -n 's/^.*certificate DN: //p' <<< "$CERTS" | head -1)
 SHA256=$(sed -n 's/^.*certificate SHA-256 digest: //p' <<< "$CERTS" | head -1)
 [[ -n $SIGNER && -n $SHA256 ]] || { echo "The APK is not signed" >&2; exit 1; }
 
-# The surest check: the certificate is exactly the one you expect, not just "not the debug key"
+# The surest check: the certificate is exactly the one you expect, not just "not the debug key".
+# It applies to release builds only: a build without the key (a pull request) is a debug build to try.
 EXPECTED=$(tr -d ': ' <<< "${EXPECTED_SHA256:-}" | tr '[:upper:]' '[:lower:]')
-if [[ -n $EXPECTED && $EXPECTED != "$SHA256" ]]; then
+if [[ $RELEASE_KEY == true && -n $EXPECTED && $EXPECTED != "$SHA256" ]]; then
   echo "Signed by certificate $SHA256, but $EXPECTED was expected" >&2
   exit 1
 fi
