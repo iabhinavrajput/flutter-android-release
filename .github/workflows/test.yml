@@ -1,0 +1,111 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FLUTTER: 3.41.6
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ShellCheck
+        run: shellcheck --severity=style scripts/*.sh tests/*.sh
+      - name: Upload to Firebase, against a stand-in
+        run: tests/distribute.sh
+
+  # The actions run here exactly as other repositories use them, on a new Flutter app.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          cache: true
+      - name: Make a sample app
+        run: flutter create --org dev.example --platforms android "$RUNNER_TEMP/sample"
+
+      - name: Build without a key
+        id: debug
+        uses: ./build
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          working-directory: ${{ runner.temp }}/sample
+          build-number: 41
+          build-name: 2.3.0
+      - name: It is a debug build, with the asked version
+        env:
+          SIGNED: ${{ steps.debug.outputs.release-signed }}
+          NAME: ${{ steps.debug.outputs.version-name }}
+          CODE: ${{ steps.debug.outputs.version-code }}
+          APK: ${{ steps.debug.outputs.apk }}
+        run: |
+          [[ $SIGNED == false && $NAME == 2.3.0 && $CODE == 41 && -f $APK ]] ||
+            { echo "::error::got release-signed=$SIGNED version=$NAME ($CODE) apk=$APK"; exit 1; }
+          cp "$APK" "$RUNNER_TEMP/debug.apk"
+
+      - name: Make a throwaway release key
+        id: key
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -storetype PKCS12 -storepass test-pass-123 \
+            -alias release -keyalg RSA -keysize 2048 -validity 365 -dname "CN=CI Test" 2> /dev/null
+          {
+            echo "base64=$(base64 -w0 "$RUNNER_TEMP/k.jks")"
+            echo "sha256=$(keytool -list -v -keystore "$RUNNER_TEMP/k.jks" -storepass test-pass-123 | sed -n 's/^.*SHA256: //p')"
+          } >> "$GITHUB_OUTPUT"
+          rm "$RUNNER_TEMP/k.jks"
+
+      - name: Build with the release key
+        id: release
+        uses: ./build
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          working-directory: ${{ runner.temp }}/sample
+          keystore-base64: ${{ steps.key.outputs.base64 }}
+          keystore-password: test-pass-123
+          expected-certificate-sha256: ${{ steps.key.outputs.sha256 }}
+          require-release-key: true
+      - name: It carries the release key, and the key file is gone
+        env:
+          SIGNED: ${{ steps.release.outputs.release-signed }}
+          SIGNER: ${{ steps.release.outputs.signer }}
+          CODE: ${{ steps.release.outputs.version-code }}
+        run: |
+          [[ $SIGNED == true && $SIGNER == "CN=CI Test" && $CODE == "$GITHUB_RUN_NUMBER" ]] ||
+            { echo "::error::got release-signed=$SIGNED signer=$SIGNER versionCode=$CODE"; exit 1; }
+          [[ ! -e $RUNNER_TEMP/release-key ]] || { echo "::error::the key was left on the runner"; exit 1; }
+
+      - name: Without a key, require-release-key must stop the build
+        id: required
+        continue-on-error: true
+        uses: ./build
+        with:
+          flutter-version: ${{ env.FLUTTER }}
+          working-directory: ${{ runner.temp }}/sample
+          require-release-key: true
+      - name: It stopped
+        env:
+          OUTCOME: ${{ steps.required.outcome }}
+        run: '[[ $OUTCOME == failure ]] || { echo "::error::a build without a key passed: $OUTCOME"; exit 1; }'
+
+      - name: Signing and checking, the cases that must fail
+        run: tests/sign.sh "$RUNNER_TEMP/debug.apk"

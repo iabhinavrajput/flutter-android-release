@@ -1,0 +1,48 @@
+name: Flutter Android release to Firebase testers
+description: Uploads an APK to Firebase App Distribution and gives it to tester groups, with a short-lived Google token instead of a stored key.
+author: iabhinavrajput
+branding:
+  icon: send
+  color: blue
+
+inputs:
+  apk:
+    description: Path of the APK, for example from the build action or a downloaded artifact
+    required: true
+  firebase-app-id:
+    description: Firebase Android app id, like 1:123456789:android:abc123 (public; it is also in google-services.json)
+    required: true
+  access-token:
+    description: Google access token, from google-github-actions/auth with token_format access_token
+    required: true
+  groups:
+    description: Tester group aliases, comma separated. Empty only uploads.
+    default: ''
+  release-notes:
+    description: Text the testers see. Empty sends none.
+    default: ''
+
+outputs:
+  release:
+    description: Firebase name of the new release
+    value: ${{ steps.send.outputs.release }}
+  console-url:
+    description: The release in the Firebase console
+    value: ${{ steps.send.outputs.console-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Send to Firebase App Distribution
+      id: send
+      shell: bash
+      env:
+        APK: ${{ inputs.apk }}
+        APP_ID: ${{ inputs.firebase-app-id }}
+        ACCESS_TOKEN: ${{ inputs.access-token }}
+        TESTER_GROUPS: ${{ inputs.groups }}
+        NOTES: ${{ inputs.release-notes }}
+      run: |
+        [[ -f $APK ]] || { echo "::error::No APK at $APK"; exit 1; }
+        echo "::add-mask::$ACCESS_TOKEN"
+        "$GITHUB_ACTION_PATH/../scripts/distribute.sh" "$APK" "$APP_ID" "$TESTER_GROUPS" "$NOTES" >> "$GITHUB_OUTPUT"

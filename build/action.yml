@@ -1,0 +1,149 @@
+name: Flutter Android release build
+description: Builds a release APK, signs it with your key and checks the finished file's version and signer.
+author: iabhinavrajput
+branding:
+  icon: package
+  color: blue
+
+inputs:
+  flutter-version:
+    description: Flutter version, for example 3.41.6. Fixed on purpose, so every build uses the same one.
+    required: true
+  working-directory:
+    description: Folder of the Flutter app (where pubspec.yaml is)
+    default: .
+  build-number:
+    description: Android versionCode. It must grow with every release; the run number does.
+    default: ${{ github.run_number }}
+  build-name:
+    description: Version name, for example 1.4.0. Empty takes it from pubspec.yaml.
+    default: ''
+  keystore-base64:
+    description: Your release keystore (.jks or PKCS12), base64 encoded. Empty builds with Android's debug key, for trying only.
+    default: ''
+  keystore-password:
+    description: Password of the keystore and its key
+    default: ''
+  key-alias:
+    description: Key inside the keystore. Empty works when the keystore holds one key.
+    default: ''
+  expected-certificate-sha256:
+    description: SHA-256 of your release certificate (colons and case do not matter). When set, an APK signed by any other key fails. Not secret.
+    default: ''
+  require-release-key:
+    description: true fails the build when no keystore is given. Set it on the branch you release from.
+    default: 'false'
+  build-args:
+    description: More arguments for flutter build apk, for example --dart-define=API=https://example.com
+    default: ''
+
+outputs:
+  apk:
+    description: Path of the finished APK
+    value: ${{ steps.paths.outputs.apk }}
+  version-name:
+    description: Version name read from the finished APK
+    value: ${{ steps.check.outputs.version-name }}
+  version-code:
+    description: versionCode read from the finished APK
+    value: ${{ steps.check.outputs.version-code }}
+  signer:
+    description: Certificate name of the key that signed the APK
+    value: ${{ steps.check.outputs.signer }}
+  certificate-sha256:
+    description: SHA-256 of the signing certificate, read from the finished APK
+    value: ${{ steps.check.outputs.certificate-sha256 }}
+  release-signed:
+    description: true when the APK carries your release key, false for Android's debug key
+    value: ${{ steps.check.outputs.debug-signed == 'false' }}
+
+runs:
+  using: composite
+  steps:
+    # Inputs reach the scripts only as environment variables, never pasted into the code,
+    # so a branch name or a version string cannot run commands.
+    - name: Check the inputs
+      shell: bash
+      env:
+        DIR: ${{ inputs.working-directory }}
+        BUILD: ${{ inputs.build-number }}
+        NAME: ${{ inputs.build-name }}
+        HAS_KEY: ${{ inputs.keystore-base64 != '' }}
+        HAS_PASSWORD: ${{ inputs.keystore-password != '' }}
+        REQUIRE: ${{ inputs.require-release-key }}
+      run: |
+        [[ -f $DIR/pubspec.yaml ]] || { echo "::error::No pubspec.yaml in $DIR"; exit 1; }
+        [[ $BUILD =~ ^[1-9][0-9]{0,9}$ && $BUILD -le 2100000000 ]] ||
+          { echo "::error::build-number must be a whole number from 1 to 2100000000, not \"$BUILD\""; exit 1; }
+        [[ -z $NAME || $NAME =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "::error::build-name \"$NAME\" has odd characters"; exit 1; }
+        [[ $HAS_KEY == "$HAS_PASSWORD" ]] || { echo "::error::Give keystore-base64 and keystore-password together"; exit 1; }
+        if [[ $HAS_KEY == false ]]; then
+          [[ $REQUIRE != true ]] || { echo "::error::require-release-key is true, but no keystore was given"; exit 1; }
+          echo "::warning::No release key: this APK carries Android's debug key and is only for trying."
+        fi
+
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: 17
+        cache: gradle
+
+    - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+      with:
+        flutter-version: ${{ inputs.flutter-version }}
+        cache: true
+
+    - name: Get packages
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        # Exactly the versions in pubspec.lock, when there is one
+        if [[ -f pubspec.lock ]]; then flutter pub get --enforce-lockfile; else flutter pub get; fi
+
+    - name: Build
+      id: paths
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BUILD: ${{ inputs.build-number }}
+        NAME: ${{ inputs.build-name }}
+        EXTRA: ${{ inputs.build-args }}
+      run: |
+        args=(--release --no-pub --build-number "$BUILD")
+        [[ -z $NAME ]] || args+=(--build-name "$NAME")
+        read -ra extra <<< "$EXTRA"
+        flutter build apk "${args[@]}" "${extra[@]}"
+        echo "apk=$PWD/build/app/outputs/flutter-apk/app-release.apk" >> "$GITHUB_OUTPUT"
+        # The name the APK should carry: the input, or pubspec.yaml's version without "+build"
+        [[ -n $NAME ]] || NAME=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
+        echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+    - name: Sign with the release key
+      if: inputs.keystore-base64 != ''
+      shell: bash
+      env:
+        KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
+        KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
+        ALIAS: ${{ inputs.key-alias }}
+        APK: ${{ steps.paths.outputs.apk }}
+      run: |
+        umask 077
+        printf %s "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release-key"
+        "$GITHUB_ACTION_PATH/../scripts/sign-apk.sh" "$APK" "$RUNNER_TEMP/release-key" "$ALIAS"
+
+    - name: Remove the key
+      if: always()
+      shell: bash
+      run: rm -f "$RUNNER_TEMP/release-key"
+
+    - name: Check the version and the signature
+      id: check
+      shell: bash
+      env:
+        APK: ${{ steps.paths.outputs.apk }}
+        NAME: ${{ steps.paths.outputs.name }}
+        BUILD: ${{ inputs.build-number }}
+        HAS_KEY: ${{ inputs.keystore-base64 != '' }}
+        EXPECTED_SHA256: ${{ inputs.expected-certificate-sha256 }}
+      run: |
+        "$GITHUB_ACTION_PATH/../scripts/check-apk.sh" "$APK" "$NAME" "$BUILD" "$HAS_KEY" >> "$GITHUB_OUTPUT"
