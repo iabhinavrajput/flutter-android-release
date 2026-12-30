@@ -17,7 +17,8 @@ start() { # [refuse]
   python3 -I tests/fake_firebase.py "$WORK/port" "$WORK/log" "$@" &
   SERVER=$!
   for _ in $(seq 50); do [[ -s $WORK/port ]] && break; sleep 0.1; done
-  export API="http://127.0.0.1:$(cat "$WORK/port")"
+  API="http://127.0.0.1:$(cat "$WORK/port")"
+  export API
 }
 run() { WAIT=0 ACCESS_TOKEN=${TOKEN:-test-token} scripts/distribute.sh "$@" 2> "$WORK/err"; }
 fail() { echo "FAIL: $*" >&2; cat "$WORK/err" >&2; exit 1; }
@@ -58,7 +59,7 @@ done
 [[ ! -s $WORK/log ]] || fail "a bad app id still reached Firebase"
 ok "refuses app ids that are not Android app ids, before calling Firebase"
 
-ACCESS_TOKEN= WAIT=0 scripts/distribute.sh "$WORK/app.apk" "$APP_ID" "" "" > /dev/null 2> "$WORK/err" &&
+ACCESS_TOKEN="" WAIT=0 scripts/distribute.sh "$WORK/app.apk" "$APP_ID" "" "" > /dev/null 2> "$WORK/err" &&
   fail "an empty token passed"
 grep -q "google-github-actions/auth" "$WORK/err" || fail "the error does not say where a token comes from"
 ok "an empty token fails and says where to get one"
