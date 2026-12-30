@@ -27,6 +27,9 @@ inputs:
   key-alias:
     description: Key inside the keystore. Empty works when the keystore holds one key.
     default: ''
+  key-password:
+    description: Password of the key, only when it differs from the keystore's (possible in JKS keystores)
+    default: ''
   expected-certificate-sha256:
     description: SHA-256 of your release certificate (colons and case do not matter). When set, an APK signed by any other key fails. Not secret.
     default: ''
@@ -128,6 +131,7 @@ runs:
       env:
         KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
         KEYSTORE_PASSWORD: ${{ inputs.keystore-password }}
+        KEY_PASSWORD: ${{ inputs.key-password }}
         ALIAS: ${{ inputs.key-alias }}
         APK: ${{ steps.paths.outputs.apk }}
       run: |

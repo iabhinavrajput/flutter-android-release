@@ -18,15 +18,22 @@ env:
 jobs:
   scripts:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A YAML mistake makes GitHub skip a workflow without running anything, so it is checked first.
+      - name: Every action and workflow file can be read
+        run: ruby -ryaml -e 'ARGV.each { |f| YAML.load_file(f) }' build/action.yml distribute/action.yml .github/workflows/*.yml
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: ShellCheck
         run: shellcheck --severity=style scripts/*.sh tests/*.sh
       - name: Upload to Firebase, against a stand-in
         run: tests/distribute.sh
+      - name: Google setup, against a stand-in for gcloud
+        run: tests/setup.sh
 
   # The actions run here exactly as other repositories use them, on a new Flutter app.
   build:

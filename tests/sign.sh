@@ -54,6 +54,18 @@ KEYSTORE_PASSWORD='' scripts/sign-apk.sh "$WORK/wrong.apk" "$WORK/release.jks" >
   fail "an empty password passed"
 ok "a wrong or empty password fails and leaves the APK as it was"
 
+# A JKS keystore can give the key its own password.
+keytool -genkeypair -keystore "$WORK/two.jks" -storetype JKS -storepass store-pass-1 -keypass key-pass-22 \
+  -alias release -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Two Passwords" 2> /dev/null
+cp "$ORIG" "$WORK/two.apk"
+KEYSTORE_PASSWORD=store-pass-1 scripts/sign-apk.sh "$WORK/two.apk" "$WORK/two.jks" > /dev/null 2>&1 &&
+  fail "a key with its own password was used without that password"
+KEYSTORE_PASSWORD=store-pass-1 KEY_PASSWORD=key-pass-22 scripts/sign-apk.sh "$WORK/two.apk" "$WORK/two.jks" > /dev/null ||
+  fail "a key with its own password could not be used with it"
+out=$(check "$WORK/two.apk" "$NAME" "$CODE" true) || fail "check of the JKS-signed APK: $(cat "$WORK/err")"
+grep -qx "signer=CN=Two Passwords" <<< "$out" || fail "wrong signer for the JKS key: $out"
+ok "a key with its own password needs KEY_PASSWORD, fails at once without it, and signs with it"
+
 check "$WORK/app.apk" "$NAME" "$((CODE + 1))" true > /dev/null && fail "a wrong build number passed"
 check "$WORK/app.apk" 9.9.9 "$CODE" true > /dev/null && fail "a wrong version name passed"
 ok "a wrong version name or build number fails"
